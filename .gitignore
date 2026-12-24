@@ -1,0 +1,8 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.backup
+MainActivity_backup.java
+ai_engine/
