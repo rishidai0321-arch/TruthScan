@@ -1,4 +1,3 @@
-
 package com.truthscan.app;
 
 import android.app.*;
@@ -11,12 +10,25 @@ import android.view.*;
 import android.widget.*;
 import android.net.Uri;
 
+import org.json.JSONObject;
+import org.json.JSONArray;
+
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 public class MainActivity extends Activity {
 
     LinearLayout layout;
     EditText input;
     TextView result;
     TextView imageStatus;
+    Button check;
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+
     int blue = Color.rgb(65, 125, 255);
     int white = Color.WHITE;
 
@@ -69,7 +81,7 @@ public class MainActivity extends Activity {
         layout.addView(title);
 
         TextView subtitle = text(
-            "Your Digital Truth Detector", 15, Color.LTGRAY);
+            "Powered by BRAHMASTRA AI", 15, Color.LTGRAY);
         subtitle.setGravity(Gravity.CENTER);
         subtitle.setPadding(0, 8, 0, 30);
         layout.addView(subtitle);
@@ -102,7 +114,7 @@ public class MainActivity extends Activity {
         ip.topMargin = 24;
         layout.addView(input, ip);
 
-        Button check = makeButton("🔍  CHECK INFORMATION");
+        check = makeButton("🔍  ASK BRAHMASTRA AI");
         LinearLayout.LayoutParams cp =
             new LinearLayout.LayoutParams(-1, -2);
         cp.topMargin = 16;
@@ -113,7 +125,7 @@ public class MainActivity extends Activity {
         layout.addView(imageStatus);
 
         result = text(
-            "Your scan results will appear here.",
+            "BRAHMASTRA AI is ready. Enter your question.",
             16, Color.LTGRAY);
         result.setPadding(0, 24, 0, 20);
         layout.addView(result);
@@ -135,40 +147,153 @@ public class MainActivity extends Activity {
             startActivityForResult(intent, 100);
         });
 
-        check.setOnClickListener(v -> {
-            String claim = input.getText().toString().trim();
-
-            if (claim.isEmpty()) {
-                input.setError("Please enter some text");
-                return;
-            }
-
-            result.setText(
-                "⚠️ VERIFICATION PENDING\n\n" +
-                "Your claim:\n" + claim +
-                "\n\nTruthScan has not verified this claim yet. " +
-                "AI verification service is not connected.\n\n" +
-                "Please check reliable sources before sharing."
-            );
-        });
+        check.setOnClickListener(v -> askAI());
 
         setContentView(scroll);
+    }
+
+    void askAI() {
+        String claim = input.getText().toString().trim();
+
+        if (claim.isEmpty()) {
+            input.setError("Please enter some text");
+            return;
+        }
+
+        check.setEnabled(false);
+        check.setText("⏳  BRAHMASTRA IS THINKING...");
+        result.setText("🤖 BRAHMASTRA AI is preparing an answer...");
+
+        executor.execute(() -> {
+            String answer;
+
+            try {
+                answer = sendToAI(claim);
+            } catch (Exception e) {
+                answer = "⚠️ AI CONNECTION ERROR\n\n" +
+                    e.getMessage() +
+                    "\n\nCheck that the BRAHMASTRA server is running in Termux.";
+            }
+
+            final String finalAnswer = answer;
+
+            runOnUiThread(() -> {
+                result.setText(finalAnswer);
+                check.setEnabled(true);
+                check.setText("🔍  ASK BRAHMASTRA AI");
+            });
+        });
+    }
+
+    String sendToAI(String claim) throws Exception {
+
+        URL url = new URL(
+            "http://127.0.0.1:8080/v1/chat/completions");
+
+        HttpURLConnection connection =
+            (HttpURLConnection) url.openConnection();
+
+        connection.setRequestMethod("POST");
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(120000);
+        connection.setDoOutput(true);
+        connection.setRequestProperty(
+            "Content-Type", "application/json; charset=UTF-8");
+
+        JSONObject systemMessage = new JSONObject();
+        systemMessage.put("role", "system");
+        systemMessage.put("content",
+            "You are BRAHMASTRA AI inside the TruthScan app. " +
+            "Reply in natural, correct Hindi when the user writes Hindi. " +
+            "Be friendly, clear and concise. Use a few suitable emojis. " +
+            "Never invent facts, sources, names or evidence. " +
+            "If you are unsure, clearly say so. " +
+            "Do not claim that you searched the internet or verified a claim. " +
+            "Explain that a claim needs reliable evidence before calling it true or false.");
+
+        JSONObject userMessage = new JSONObject();
+        userMessage.put("role", "user");
+        userMessage.put("content", claim);
+
+        JSONArray messages = new JSONArray();
+        messages.put(systemMessage);
+        messages.put(userMessage);
+
+        JSONObject request = new JSONObject();
+        request.put("messages", messages);
+        request.put("temperature", 0.3);
+        request.put("max_tokens", 300);
+
+        try (OutputStream os = connection.getOutputStream()) {
+            os.write(request.toString().getBytes(StandardCharsets.UTF_8));
+            os.flush();
+        }
+
+        int status = connection.getResponseCode();
+
+        InputStream stream = status >= 200 && status < 300
+            ? connection.getInputStream()
+            : connection.getErrorStream();
+
+        StringBuilder response = new StringBuilder();
+
+        try (BufferedReader reader = new BufferedReader(
+            new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                response.append(line);
+            }
+        }
+
+        connection.disconnect();
+
+        if (status < 200 || status >= 300) {
+            throw new Exception("Server HTTP " + status +
+                ": " + response.toString());
+        }
+
+        JSONObject json = new JSONObject(response.toString());
+        JSONArray choices = json.getJSONArray("choices");
+
+        if (choices.length() == 0) {
+            throw new Exception("AI returned an empty response.");
+        }
+
+        JSONObject message = choices.getJSONObject(0)
+            .getJSONObject("message");
+
+        String content = message.optString("content", "").trim();
+
+        if (content.isEmpty()) {
+            throw new Exception("AI response was empty. Please try again.");
+        }
+
+        return "🤖 BRAHMASTRA AI\n\n" + content +
+            "\n\n⚠️ यह AI उत्तर है, स्वतंत्र रूप से प्रमाणित तथ्य-जाँच नहीं।";
     }
 
     @Override
     protected void onActivityResult(
         int requestCode, int resultCode, Intent data) {
+
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == 100 && resultCode == RESULT_OK
             && data != null) {
+
             Uri image = data.getData();
+
             imageStatus.setText(
                 "Image selected successfully!\n" +
                 image.toString() +
-                "\n\nAI image verification is not connected yet."
+                "\n\n⚠️ AI image verification is not connected yet."
             );
         }
     }
-}
 
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        executor.shutdown();
+    }
+}
